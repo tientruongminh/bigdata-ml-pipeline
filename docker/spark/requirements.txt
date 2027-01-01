@@ -1,0 +1,5 @@
+mlflow-skinny==2.16.2
+numpy==1.26.4
+pandas==2.1.4
+pyarrow==14.0.2
+PyYAML==6.0.2

@@ -1,0 +1,81 @@
+name: E2E (full Docker stack)
+
+# Brings up the whole stack (Kafka, Spark, MinIO, Postgres, MLflow, Airflow) on a GitHub runner
+# and runs: sample data -> Kafka -> bronze/silver/gold -> train -> batch + stream inference -> Airflow DAG.
+# Heavy (~15-25 min) so it runs on demand / nightly, not on every push.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 19 * * *"   # 02:00 Asia/Ho_Chi_Minh
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare env (smaller Spark worker for the runner)
+        run: |
+          cp .env.example .env
+          sed -i 's/^SPARK_WORKER_MEMORY=.*/SPARK_WORKER_MEMORY=2g/' .env
+          sed -i 's/^SPARK_WORKER_CORES=.*/SPARK_WORKER_CORES=2/' .env
+          free -h; nproc
+
+      - name: Build images
+        run: docker compose --profile tools build
+
+      - name: Start stack
+        run: |
+          docker compose up -d
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:5000/health >/dev/null \
+               && curl -sf http://localhost:8080/health >/dev/null \
+               && curl -sf http://localhost:9090 >/dev/null; then
+              echo "stack ready"; docker compose ps; exit 0
+            fi
+            sleep 10
+          done
+          docker compose ps; exit 1
+
+      - name: Produce sample data into Kafka
+        run: |
+          make sample-data
+          make produce args="--limit 8000 --batch-size 2000 --interval 0"
+
+      - name: ETL (bronze -> silver -> gold -> warehouse)
+        run: make etl
+
+      - name: Train + register model
+        run: make train
+
+      - name: Batch inference
+        run: make batch-inference
+
+      - name: Streaming inference (catch-up on new events)
+        run: |
+          make produce args="--skip 8000 --limit 2000 --interval 0"
+          make stream-catchup
+
+      - name: Airflow runs a DAG end-to-end
+        run: docker exec airflow-scheduler airflow dags test etl_lakehouse
+
+      - name: Assert results in PostgreSQL
+        run: |
+          q() { docker exec postgres psql -U admin -d warehouse -tAc "$1"; }
+          echo "features=$(q 'SELECT count(*) FROM analytics.features')"
+          echo "batch=$(q 'SELECT count(*) FROM ml.predictions_batch')"
+          echo "stream=$(q 'SELECT count(*) FROM ml.predictions_stream')"
+          test "$(q 'SELECT count(*) FROM analytics.features')" -ge 8000
+          test "$(q 'SELECT count(*) FROM ml.predictions_batch')" -ge 8000
+          test "$(q 'SELECT count(*) FROM ml.predictions_stream')" -ge 2000
+          q "SELECT model_version, count(*), round(avg((predicted_label = actual_label)::int), 3) AS acc
+             FROM ml.predictions_batch GROUP BY 1"
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          for s in spark-master spark-worker mlflow kafka airflow-scheduler postgres minio-init; do
+            echo "::group::$s"; docker compose logs --tail=200 $s; echo "::endgroup::"
+          done

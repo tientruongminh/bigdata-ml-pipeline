@@ -1,0 +1,60 @@
+# ============================================================================
+#  Cấu hình dữ liệu + ML (hạ tầng như host/port/password nằm trong .env)
+#  Khi đổi sang dataset của bạn: sửa phần `lakehouse` (dedup_keys) và `ml`.
+# ============================================================================
+
+lakehouse:
+  # Đường dẫn Delta: s3a://<LAKEHOUSE_BUCKET>/<layer>/<table>
+  bronze_table: events          # raw JSON từ Kafka (không cần sửa)
+  silver_table: events_clean    # dữ liệu đã parse + làm sạch   -> spark_jobs/etl/silver_transform.py
+  gold_table: features          # bảng feature cho ML           -> spark_jobs/etl/gold_features.py
+  # Khóa để khử trùng lặp ở silver (giữ bản ghi mới nhất). [] = dropDuplicates toàn bộ cột
+  dedup_keys: [id]
+  # (Tuỳ chọn) file JSON schema của message Kafka (định dạng StructType.json()).
+  # Để trống => Spark tự suy luận schema từ bronze và lưu vào s3a://<bucket>/_schemas/
+  raw_schema_file: ""
+
+warehouse:
+  # Các bảng lakehouse được export sang PostgreSQL (task export_warehouse)
+  export_tables:
+    - layer: gold
+      table: features
+      target: analytics.features
+
+ml:
+  experiment_name: bigdata_experiment
+  registered_model_name: bigdata_model
+  model_alias: champion                 # alias trong MLflow Registry dùng cho inference
+
+  task: classification                  # classification | regression
+  label_col: churn
+  id_col: id                            # giữ lại trong output prediction (để trống nếu không có)
+
+  # Cột phân loại (string) -> StringIndexer + OneHotEncoder
+  categorical_cols: [contract_type, internet_service, payment_method]
+  # Cột số. [] = tự lấy mọi cột kiểu số (trừ label, id, exclude_cols)
+  numeric_cols: []
+  exclude_cols: [ingest_time]
+
+  # classification: logistic_regression | random_forest | gbt
+  # regression    : linear_regression  | random_forest | gbt
+  algorithm: random_forest
+  params:
+    numTrees: 100
+    maxDepth: 8
+    seed: 42
+
+  test_size: 0.2
+  seed: 42
+  # classification: f1 | accuracy | weightedPrecision | weightedRecall | areaUnderROC
+  # regression    : rmse | mae | r2
+  primary_metric: f1
+
+inference:
+  batch_source_layer: gold
+  batch_source_table: features
+  batch_output_table: ml.predictions_batch     # PostgreSQL (schema.table)
+  stream_output_table: ml.predictions_stream   # PostgreSQL (schema.table)
+  stream_trigger_seconds: 10
+  # Cột gốc muốn giữ lại cạnh prediction (ngoài id_col)
+  passthrough_cols: []

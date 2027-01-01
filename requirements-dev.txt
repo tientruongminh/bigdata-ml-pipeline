@@ -1,0 +1,14 @@
+# Local / CI test dependencies (versions aligned with docker/spark & docker/producer images)
+pytest==8.3.3
+ruff==0.6.9
+PyYAML==6.0.2
+# producer
+confluent-kafka==2.5.0
+pandas==2.1.4
+numpy==1.26.4
+pyarrow==14.0.2
+# spark + ML (needs Java 17 on PATH)
+pyspark==3.5.3
+delta-spark==3.2.0
+mlflow-skinny==2.16.2
+setuptools<75 ; python_version >= "3.12"   # pyspark 3.5 still imports distutils

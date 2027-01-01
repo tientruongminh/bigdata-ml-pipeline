@@ -1,0 +1,5 @@
+# Giữ LF cho mọi file text (tránh lỗi CRLF khi clone trên Windows rồi chạy trong container Linux)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.parquet binary

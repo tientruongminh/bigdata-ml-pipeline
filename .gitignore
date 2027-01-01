@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.vscode/
+
+airflow/logs/*
+!airflow/logs/.gitkeep
+
+# datasets (đặt file của bạn vào data/raw/, không commit dữ liệu lớn)
+data/raw/*
+!data/raw/.gitkeep
